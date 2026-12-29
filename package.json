@@ -1,0 +1,33 @@
+{
+  "name": "vendora",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vendora — full-stack multi-vendor e-commerce marketplace",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,worker,web -c green,magenta,cyan \"npm run dev -w backend\" \"npm run worker -w backend\" \"npm run dev -w frontend\"",
+    "dev:web": "concurrently -n api,web -c green,cyan \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "dev:backend": "npm run dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
+    "worker": "npm run worker -w backend",
+    "build": "npm run build -w frontend",
+    "start": "npm run start -w backend",
+    "seed": "npm run seed -w backend",
+    "indexes": "npm run indexes -w backend",
+    "test": "npm run test -w backend",
+    "test:unit": "npm run test:unit -w backend",
+    "test:integration": "npm run test:integration -w backend",
+    "test:e2e": "playwright test",
+    "lint": "npm run lint -w frontend"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}

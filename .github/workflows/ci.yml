@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  verify:
+    name: Lint, build, unit/integration/acceptance tests and E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Initialise single-node MongoDB replica set
+        run: |
+          docker exec "${{ job.services.mongo.id }}" mongosh --quiet --eval \
+            "rs.initiate({_id: 'rs0', members: [{_id: 0, host: '127.0.0.1:27017'}]})"
+          for i in $(seq 1 30); do
+            if docker exec "${{ job.services.mongo.id }}" mongosh --quiet --eval "rs.isMaster().ismaster" | grep -q true; then
+              echo "replica set primary ready"; exit 0
+            fi
+            sleep 2
+          done
+          echo "replica set did not become primary in time" >&2; exit 1
+
+      - name: Backend unit + integration + security + acceptance tests (Vitest)
+        run: npm test
+        env:
+          TEST_MONGODB_URI: mongodb://127.0.0.1:27017/vendora_test?replicaSet=rs0
+          TEST_REDIS_URL: redis://127.0.0.1:6379/1
+
+      - name: Frontend lint
+        run: npm run lint
+
+      - name: Frontend production build
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright E2E (mock payment provider, isolated vendora_e2e database)
+        run: npm run test:e2e
+        env:
+          E2E_MONGODB_URI: mongodb://127.0.0.1:27017/vendora_e2e?replicaSet=rs0
+          E2E_REDIS_URL: redis://127.0.0.1:6379/2
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image
+        run: docker build -f backend/Dockerfile -t vendora-api:ci .
+      - name: Build web image
+        run: docker build -f frontend/Dockerfile -t vendora-web:ci .
